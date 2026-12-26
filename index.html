@@ -69,7 +69,10 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
   <p><label>কত মিনিট পরপর বিরতি (0 দিলে বন্ধ)<input id="brkMin" type="number" min="0" max="60"></label></p>
   <p><label>কখন থেকে দেখতে পারবে<input id="from" type="time"></label>
   <label>কখন বন্ধ হবে<input id="to" type="time"></label></p>
-  <button id="syncBtn">videos.txt থেকে Sync</button>
+  <p><label><input id="saver" type="checkbox" style="width:auto"> ডেটা সেভার</label></p>
+  <label>Server URL<input id="server" type="url"></label>
+  <label>গোপন Key<input id="key" type="password"></label>
+  <button id="syncBtn">এখনই Sync</button>
   <button id="pinBtn">PIN বদলান</button>
   <button id="backup">Backup নিন</button>
   <label><p>Backup ফাইল থেকে ফেরান</p><input id="restore" type="file" accept=".json,application/json"></label>
@@ -81,7 +84,7 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
 <script>
 const $=id=>document.getElementById(id);
 const KEY='kidtube1';
-let db={videos:[],pin:'',limit:30,brk:15,from:'',to:'',days:{},stats:{}};
+let db={videos:[],pin:'',limit:30,brk:15,from:'',to:'',saver:true,server:'',key:'',days:{},stats:{}};
 try{Object.assign(db,JSON.parse(localStorage.getItem(KEY)))}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{alert('সেভ করা যায়নি')}};
 const day=()=>new Date().toLocaleDateString('en-CA');
@@ -147,7 +150,7 @@ window.onYouTubeIframeAPIReady=()=>{
   player=new YT.Player('yt',{
     playerVars:{controls:0,rel:0,fs:0,disablekb:1,playsinline:1,iv_load_policy:3},
     events:{
-      onReady:()=>{ready=true;sync()},
+      onReady:()=>{ready=true;fit();new ResizeObserver(fit).observe($('stage'));sync()},
       onStateChange:e=>{
         const on=e.data===1||e.data===3;
         $('cover').classList.toggle('playing',on);
@@ -156,6 +159,7 @@ window.onYouTubeIframeAPIReady=()=>{
           const t=player.getVideoData().title,v=db.videos[cur];
           if(v&&t){v.title=t;save()}
         }
+        if(e.data===1||e.data===2)report();
         if(e.data===0)step(1);
       },
       onError:()=>{if(++fails<db.videos.length)step(1)}
@@ -169,6 +173,7 @@ setInterval(()=>{
   const s=db.stats[db.videos[cur]?.id];
   if(s)s.sec++;
   if(used()%5===0)save();
+  if(used()%60===0)report();
   if(db.brk&&++run>=db.brk*60&&!over())takeBreak();
   if(over()){save();player.pauseVideo();$('done').classList.add('show')}
 },1000);
@@ -213,13 +218,14 @@ async function addLines(lines,cat,remote){
 async function sync(manual){
   if(!ready||busy)return;
   try{
-    const res=await fetch('videos.txt?t='+Date.now(),{cache:'no-store'});
+    const remote=db.server&&db.key;
+    const res=await fetch(remote?db.server+'/api/list':'videos.txt?t='+Date.now(),{cache:'no-store',headers:remote?{'x-key':db.key}:{}});
     if(!res.ok)throw 0;
     const{seen,bad}=await addLines((await res.text()).split('\n'),'other',true);
     if(!bad)db.videos=db.videos.filter(v=>!v.remote||seen.has(v.id));
     cur=-1;player.stopVideo();save();renderGrid();renderPanel();
     if(manual)alert(bad?bad+'টি লাইন পড়া যায়নি':'Sync হয়েছে');
-  }catch{busy=false;if(manual)alert('videos.txt পাওয়া যায়নি')}
+  }catch{busy=false;if(manual)alert('Sync হয়নি')}
 }
 function renderReport(){
   const rows=[...Array(7)].map((_,i)=>{
@@ -234,6 +240,18 @@ function renderReport(){
     return row;
   }));
 }
+function fit(){
+  const f=$('yt');
+  if(!db.saver){f.style.cssText='';return}
+  const w=$('stage').clientWidth,h=$('stage').clientHeight,k=Math.min(w/426,h/240);
+  f.style.cssText=`position:absolute;width:426px;height:240px;left:${(w-426*k)/2}px;top:${(h-240*k)/2}px;transform-origin:0 0;transform:scale(${k})`;
+}
+function report(){
+  if(!db.server||!db.key)return;
+  fetch(db.server+'/api/report',{method:'POST',keepalive:true,headers:{'x-key':db.key,'content-type':'application/json'},
+    body:JSON.stringify({at:Date.now(),now:db.videos[cur]?.title||'',playing:player.getPlayerState()===1,days:db.days,
+      videos:db.videos.map(v=>({title:v.title,...db.stats[v.id]}))})}).catch(()=>{});
+}
 function askPin(){
   if(!db.pin){
     const p=prompt('নতুন ৪ সংখ্যার PIN ঠিক করুন');
@@ -243,7 +261,7 @@ function askPin(){
   return prompt('অভিভাবকের PIN দিন')===db.pin;
 }
 function renderPanel(){
-  $('limit').value=db.limit;$('brkMin').value=db.brk;$('from').value=db.from;$('to').value=db.to;renderReport();
+  $('limit').value=db.limit;$('brkMin').value=db.brk;$('saver').checked=db.saver;$('server').value=db.server;$('key').value=db.key;$('from').value=db.from;$('to').value=db.to;renderReport();
   $('today').textContent=`আজ দেখেছে: ${Math.floor(used()/60)} মিনিট`;
   $('list').replaceChildren(...db.videos.map((v,i)=>{
     const s=db.stats[v.id]||{plays:0,sec:0},row=el('div',{className:'row'});
@@ -267,6 +285,9 @@ $('add').onclick=async()=>{
   if(bad)alert(bad+'টি লিঙ্ক নেওয়া যায়নি');
 };
 $('syncBtn').onclick=()=>sync(true);
+$('saver').onchange=e=>{db.saver=e.target.checked;save();fit()};
+$('server').onchange=e=>{db.server=e.target.value.trim().replace(/\/+$/,'');save()};
+$('key').onchange=e=>{db.key=e.target.value.trim();save()};
 $('from').onchange=e=>{db.from=e.target.value;save()};
 $('to').onchange=e=>{db.to=e.target.value;save()};
 setInterval(()=>{if(!over())$('done').classList.remove('show')},10000);
@@ -318,7 +339,8 @@ $('unlock').onpointerdown=()=>hold=setTimeout(()=>{
 $('unlock').onpointerup=$('unlock').onpointerleave=()=>clearTimeout(hold);
 addEventListener('popstate',()=>{if(document.body.classList.contains('locked'))history.pushState(null,'')});
 addEventListener('contextmenu',e=>e.preventDefault());
-document.addEventListener('visibilitychange',()=>{if(document.hidden){player?.pauseVideo?.();save()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){player?.pauseVideo?.();save()}
+  else if(!$('panel').classList.contains('show'))sync();});
 
 catSelect($('cat'),'rhyme');
 renderCats();
