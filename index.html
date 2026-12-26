@@ -126,7 +126,10 @@ function el(tag,props){return Object.assign(document.createElement(tag),props)}
 
 function renderGrid(){
   $('grid').replaceChildren(...db.videos.map((v,i)=>[v,i]).filter(([v])=>inFilter(v)).map(([v,i])=>{
-    const b=el('button',{className:i===cur?'on':'',onclick:()=>start(i)});
+    const b=el('button',{className:i===cur?'on':'',onclick:()=>{
+      start(i);
+      if(cur===i&&db.stats[v.id]){db.stats[v.id].picks=(db.stats[v.id].picks||0)+1;save()}
+    }});
     b.append(el('img',{src:thumb(v.id),alt:v.title}));
     return b;
   }));
@@ -210,7 +213,9 @@ async function addLines(lines,cat,remote){
     if(!ids.length)bad++;
     for(const id of ids){
       seen.add(id);
-      if(!db.videos.some(v=>v.id===id))db.videos.push({id,cat:c,remote,title:'ভিডিও '+(db.videos.length+1)});
+      const old=db.videos.find(v=>v.id===id);
+      if(old){if(remote)old.cat=c}
+      else db.videos.push({id,cat:c,remote,title:'ভিডিও '+(db.videos.length+1)});
     }
   }
   busy=false;return{seen,bad};
@@ -221,7 +226,13 @@ async function sync(manual){
     const remote=db.server&&db.key;
     const res=await fetch(remote?db.server+'/api/list':'videos.txt?t='+Date.now(),{cache:'no-store',headers:remote?{'x-key':db.key}:{}});
     if(!res.ok)throw 0;
-    const{seen,bad}=await addLines((await res.text()).split('\n'),'other',true);
+    const text=await res.text(),m=text.match(/^#@(.*)$/m);
+    if(m){
+      const x=JSON.parse(m[1]);
+      db.limit=Math.min(180,Math.max(5,+x.limit||30));db.brk=Math.min(60,Math.max(0,+x.brk||0));
+      db.from=x.from||'';db.to=x.to||'';
+    }
+    const{seen,bad}=await addLines(text.split('\n'),'other',true);
     if(!bad)db.videos=db.videos.filter(v=>!v.remote||seen.has(v.id));
     cur=-1;player.stopVideo();save();renderGrid();renderPanel();
     if(manual)alert(bad?bad+'টি লাইন পড়া যায়নি':'Sync হয়েছে');
@@ -250,7 +261,7 @@ function report(){
   if(!db.server||!db.key)return;
   fetch(db.server+'/api/report',{method:'POST',keepalive:true,headers:{'x-key':db.key,'content-type':'application/json'},
     body:JSON.stringify({at:Date.now(),now:db.videos[cur]?.title||'',playing:player.getPlayerState()===1,days:db.days,
-      videos:db.videos.map(v=>({title:v.title,...db.stats[v.id]}))})}).catch(()=>{});
+      videos:db.videos.map(v=>({id:v.id,cat:catOf(v),title:v.title,...db.stats[v.id]}))})}).catch(()=>{});
 }
 function askPin(){
   if(!db.pin){
