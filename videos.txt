@@ -1,0 +1,5 @@
+# প্রতি লাইনে একটি ভিডিও বা playlist লিঙ্ক
+# আগে ভাগের নাম দিতে পারেন: rhyme, abc, story, other
+# উদাহরণ (# ছাড়া লিখুন):
+# rhyme https://youtu.be/VIDEO_ID
+# abc https://www.youtube.com/playlist?list=PLAYLIST_ID
