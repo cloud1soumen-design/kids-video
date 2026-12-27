@@ -63,6 +63,9 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
 #ask{z-index:7;text-align:center;padding-top:15vh}
 #ask h2{font-size:2rem}
 #warn{display:none;position:fixed;left:8px;right:8px;top:8px;z-index:6;padding:14px;border-radius:14px;text-align:center;font-size:1.3rem;background:var(--sun);color:var(--deep);pointer-events:none}
+#grid button{position:relative}
+#grid b{position:absolute;left:4px;top:4px;padding:0 8px;border-radius:8px;background:#ff5d8f;color:#fff}
+.row{flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -105,6 +108,7 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
   <label><input id="qOn" type="checkbox" style="width:auto"> ভিডিওর পরে প্রশ্ন</label>
   <label>প্রশ্ন কত সেকেন্ড থাকবে<input id="qSec" type="number" min="5" max="60"></label>
   <label>প্রতি লাইনে: category | প্রশ্ন<textarea id="qs" rows="5"></textarea></label></p>
+  <label>প্রতিটা ভিডিও দিনে কতবার (0 = যতবার খুশি)<input id="maxDay" type="number" min="0" max="20"></label>
   <input id="newCat" placeholder="নতুন category-র নাম"><button id="addCat">Category যোগ করুন</button>
   <button id="syncBtn">এখনই Sync</button>
   <button id="pinBtn">PIN বদলান</button>
@@ -118,7 +122,7 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
 <script>
 const $=id=>document.getElementById(id);
 const KEY='kidtube1';
-let db={videos:[],pin:'',limit:30,brk:15,from:'',to:'',saver:true,server:'',key:'',off:false,back:true,next:true,fs:true,sort:false,cats:{},myCats:{},top:'',topAt:0,at:0,pl:{},hold:0,brkLen:1,resume:true,tries:{},cardsOn:true,cards:'',cardNo:0,warnMin:2,qOn:true,qSec:15,qs:'',days:{},stats:{}};
+let db={videos:[],pin:'',limit:30,brk:15,from:'',to:'',saver:true,server:'',key:'',off:false,back:true,next:true,fs:true,sort:false,cats:{},myCats:{},top:'',topAt:0,at:0,pl:{},hold:0,brkLen:1,resume:true,tries:{},cardsOn:true,cards:'',cardNo:0,warnMin:2,qOn:true,qSec:15,qs:'',maxDay:0,days:{},stats:{}};
 try{Object.assign(db,JSON.parse(localStorage.getItem(KEY)))}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{alert('সেভ করা যায়নি')}};
 const day=()=>new Date().toLocaleDateString('en-CA');
@@ -130,11 +134,19 @@ let player,ready=false,cur=-1,fails=0,filter='all',run=0;
 const CATS={rhyme:'🎵 ছড়া',abc:'🔤 ABC',story:'📖 গল্প',other:'⭐ অন্যান্য'};
 const catOf=v=>CATS[v.cat]?v.cat:'other';
 const inFilter=v=>filter==='all'||catOf(v)===filter;
+let empty=false;
+const left=v=>{const t=db.stats[v.id],m=v.max||db.maxDay;return !m||t?.d!==day()||t.n<m};
+const isNew=v=>!!v.added&&Date.now()-v.added<3*864e5&&!db.stats[v.id]?.plays;
 function step(d){
-  const list=order();
-  if(!list.length)return;
-  const p=list.indexOf(cur);
-  start(list[p<0?0:(p+d+list.length)%list.length]);
+  const all=order(),n=all.length;
+  if(!n)return;
+  const p=all.indexOf(cur);
+  for(let k=1;k<=n;k++){
+    const j=p<0?k-1:(((p+d*k)%n)+n)%n;
+    if(left(db.videos[all[j]]))return start(all[j]);
+  }
+  if(filter!=='all'){filter='all';renderCats();return step(d)}
+  empty=true;gate();
 }
 function catSelect(sel,value){
   sel.replaceChildren(...Object.entries(CATS).map(([k,t])=>el('option',{value:k,textContent:t})));
@@ -159,12 +171,13 @@ function getId(s){
 function el(tag,props){return Object.assign(document.createElement(tag),props)}
 
 function renderGrid(){
-  $('grid').replaceChildren(...order().map(i=>[db.videos[i],i]).map(([v,i])=>{
+  $('grid').replaceChildren(...order().map(i=>[db.videos[i],i]).filter(([v,i])=>left(v)||i===cur).map(([v,i])=>{
     const b=el('button',{className:(i===cur?'on ':'')+(v.id===db.top?'top':''),onclick:()=>manual(()=>{
       start(i);
       if(cur===i&&db.stats[v.id]){db.stats[v.id].picks=(db.stats[v.id].picks||0)+1;save()}
     })});
     b.append(el('img',{src:thumb(v.id),alt:v.title}));
+    if(v.id===db.top||isNew(v))b.append(el('b',{textContent:v.id===db.top?'⭐':'নতুন'}));
     return b;
   }));
   if(!db.videos.length)$('grid').textContent='"অভিভাবক" বোতামে চাপ দিয়ে লিঙ্ক যোগ করুন।';
@@ -172,13 +185,17 @@ function renderGrid(){
 function start(i){
   if(!ready||busy||!db.videos.length)return;
   if(over())return $('done').classList.add('show');
-  cur=(i+db.videos.length)%db.videos.length;
+  const n=(i+db.videos.length)%db.videos.length;
+  if(!left(db.videos[n]))return;
+  cur=n;empty=false;
   const id=db.videos[cur].id;
-  (db.stats[id]??={plays:0,sec:0}).plays++;
+  const t=db.stats[id]??={plays:0,sec:0};
+  if(t.d!==day()){t.d=day();t.n=0}
+  t.n++;t.plays++;
   save();watched=0;player.loadVideoById(id);renderGrid();
 }
 function toggle(){
-  if(cur<0)return step(1);
+  if(cur<0||player.getPlayerState()===0)return step(1);
   if(over())return $('done').classList.add('show');
   player.getPlayerState()===1?player.pauseVideo():player.playVideo();
 }
@@ -309,26 +326,28 @@ async function addLines(lines,cat,remote){
   for(const line of lines){
     const p=line.trim().split(/\s+/);
     if(!p[0]||p[0].startsWith('#'))continue;
-    const q=line.split('|')[1]?.trim()||'',c=CATS[p[0]]?p.shift():cat,url=p[0]||'',pl=getList(url);
+    const q=line.split('|')[1]?.trim()||'',max=+line.split('|')[2]||0,c=CATS[p[0]]?p.shift():cat,url=p[0]||'',pl=getList(url);
     const ids=pl?db.pl[pl]||(player.getPlayerState()===1?[]:await listIds(pl)):[getId(url)].filter(Boolean);
     if(pl&&ids.length)db.pl[pl]=ids;
     if(!ids.length)bad++;
     for(const id of ids){
       seen.add(id);
       const old=db.videos.find(v=>v.id===id);
-      if(old){if(remote){old.cat=c;old.q=q}}
-      else db.videos.push({id,cat:c,q,remote,title:'ভিডিও '+(db.videos.length+1)});
+      if(old){if(remote){old.cat=c;old.q=q;old.max=max}}
+      else db.videos.push({id,cat:c,q,max,added:Date.now(),remote,title:'ভিডিও '+(db.videos.length+1)});
     }
   }
   busy=false;return{seen,bad};
 }
 function order(){
   const sec=i=>db.stats[db.videos[i].id]?.sec||0,top=i=>+(db.videos[i].id===db.top);
-  return db.videos.map((v,i)=>i).filter(i=>inFilter(db.videos[i])).sort((a,b)=>top(b)-top(a)||(db.sort?sec(b)-sec(a):0));
+  const fresh=i=>isNew(db.videos[i])?db.videos[i].added:0;
+  return db.videos.map((v,i)=>i).filter(i=>inFilter(db.videos[i])).sort((a,b)=>top(b)-top(a)||fresh(b)-fresh(a)||(fresh(a)?b-a:0)||(db.sort?sec(b)-sec(a):0));
 }
 function gate(){
-  const o=!!over();$('done').classList.toggle('show',o);
-  $('msg').textContent=db.off?'এখন ভিডিও বন্ধ আছে':'আজকের মতো দেখা শেষ 🌙';
+  if(empty)empty=db.videos.every(v=>!left(v));
+  const o=!!over();$('done').classList.toggle('show',o||empty);
+  $('msg').textContent=db.off?'এখন ভিডিও বন্ধ আছে':o?'আজকের মতো দেখা শেষ 🌙':'আজকের ভিডিওগুলো দেখা হয়ে গেছে 🌙';
   if(o&&ready&&player.getPlayerState()===1)player.pauseVideo();
 }
 function ui(){
@@ -341,7 +360,7 @@ function apply(x){
   const jump=!!x.topAt&&x.topAt!==db.topAt;
   Object.assign(db,{at:x.at,limit:Math.min(180,Math.max(5,+x.limit||30)),brk:Math.min(60,Math.max(0,+x.brk||0)),
     from:x.from||'',to:x.to||'',off:!!x.off,back:x.back!==false,next:x.next!==false,fs:x.fs!==false,sort:!!x.sort,
-    cats:x.cats||{},hold:Math.min(15,Math.max(0,+x.hold||0)),brkLen:Math.min(10,Math.max(1,+x.brkLen||1)),resume:x.resume!==false,cardsOn:x.cardsOn!==false,cards:x.cards||'',warnMin:Math.min(10,Math.max(0,+x.warnMin||0)),qOn:x.qOn!==false,qSec:Math.min(60,Math.max(5,+x.qSec||15)),qs:x.qs||'',top:x.top||'',topAt:x.topAt||0});
+    cats:x.cats||{},hold:Math.min(15,Math.max(0,+x.hold||0)),brkLen:Math.min(10,Math.max(1,+x.brkLen||1)),resume:x.resume!==false,cardsOn:x.cardsOn!==false,cards:x.cards||'',warnMin:Math.min(10,Math.max(0,+x.warnMin||0)),qOn:x.qOn!==false,qSec:Math.min(60,Math.max(5,+x.qSec||15)),qs:x.qs||'',maxDay:Math.max(0,+x.maxDay||0),top:x.top||'',topAt:x.topAt||0});
   save();return jump;
 }
 async function sync(manual){
@@ -359,6 +378,7 @@ async function sync(manual){
     if(curId&&(cur<0||player.getVideoData().video_id!==curId)){cur=-1;player.stopVideo()}
     const i=db.videos.findIndex(v=>v.id===db.top);
     if(jump&&i>=0){
+      if(db.stats[db.top])db.stats[db.top].n=0;
       filter='all';
       if(player.getPlayerState()===1)start(i);else{cur=-1;player.stopVideo()}
     }
@@ -402,13 +422,15 @@ function askPin(){
   return prompt('অভিভাবকের PIN দিন')===db.pin;
 }
 function renderPanel(){
-  $('limit').value=db.limit;$('brkMin').value=db.brk;$('hold').value=db.hold;$('brkLen').value=db.brkLen;$('resume').checked=db.resume;$('cardsOn').checked=db.cardsOn;$('cards').value=db.cards||DEF_CARDS;$('warnMin').value=db.warnMin;$('qOn').checked=db.qOn;$('qSec').value=db.qSec;$('qs').value=db.qs||DEF_QS;for(const k of ['off','back','next','fs','sort'])$(k).checked=db[k];$('saver').checked=db.saver;$('server').value=db.server;$('key').value=db.key;$('from').value=db.from;$('to').value=db.to;renderReport();
+  $('limit').value=db.limit;$('brkMin').value=db.brk;$('hold').value=db.hold;$('brkLen').value=db.brkLen;$('resume').checked=db.resume;$('cardsOn').checked=db.cardsOn;$('cards').value=db.cards||DEF_CARDS;$('warnMin').value=db.warnMin;$('qOn').checked=db.qOn;$('qSec').value=db.qSec;$('qs').value=db.qs||DEF_QS;$('maxDay').value=db.maxDay;for(const k of ['off','back','next','fs','sort'])$(k).checked=db[k];$('saver').checked=db.saver;$('server').value=db.server;$('key').value=db.key;$('from').value=db.from;$('to').value=db.to;renderReport();
   $('today').textContent=`আজ দেখেছে: ${Math.floor(used()/60)} মিনিট`;
   $('list').replaceChildren(...db.videos.map((v,i)=>{
     const s=db.stats[v.id]||{plays:0,sec:0},row=el('div',{className:'row'});
     row.append(el('img',{src:thumb(v.id),alt:''}),
       el('span',{textContent:`${v.title} (${s.plays} বার, ${Math.round(s.sec/60)} মিনিট)`}),
       catSelect(el('select',{onchange:e=>{v.cat=e.target.value;save();renderGrid()}}),catOf(v)),
+      el('button',{textContent:v.id===db.top?'⭐ সরান':'⭐ পিন',onclick:()=>{db.top=db.top===v.id?'':v.id;if(db.top&&db.stats[v.id])db.stats[v.id].n=0;save();renderPanel();renderGrid()}}),
+      el('button',{textContent:'🔁 '+(v.max||'–'),onclick:()=>{const m=prompt('দিনে কতবার? (0 = সাধারণ নিয়ম)',v.max||0);if(m!==null){v.max=Math.max(0,+m||0);save();renderPanel();renderGrid()}}}),
       el('button',{textContent:'❓',onclick:()=>{const q=prompt('এই ভিডিওর প্রশ্ন',v.q||'');if(q!==null){v.q=q.trim();save()}}}),
       el('button',{textContent:'মুছুন',onclick:()=>{db.videos.splice(i,1);cur=-1;player?.stopVideo?.();save();renderPanel();renderGrid()}}));
     return row;
@@ -419,7 +441,7 @@ function openPanel(){
   player?.pauseVideo?.();renderPanel();$('panel').classList.add('show');
 }
 $('parentBtn').onclick=$('doneParent').onclick=openPanel;
-$('close').onclick=()=>{$('panel').classList.remove('show');ui();$('done').classList.toggle('show',over())};
+$('close').onclick=()=>{$('panel').classList.remove('show');ui()};
 $('add').onclick=async()=>{
   if(!ready||busy)return alert('একটু পরে আবার চাপুন');
   const{bad}=await addLines($('links').value.split(/\s+/),$('cat').value,false);
@@ -473,6 +495,7 @@ $('warnMin').onchange=e=>{db.warnMin=Math.min(10,Math.max(0,+e.target.value||0))
 $('qOn').onchange=e=>{db.qOn=e.target.checked;save()};
 $('qSec').onchange=e=>{db.qSec=Math.min(60,Math.max(5,+e.target.value||15));save()};
 $('qs').onchange=e=>{db.qs=e.target.value.trim();save()};
+$('maxDay').onchange=e=>{db.maxDay=Math.max(0,+e.target.value||0);save();renderGrid()};
 for(const k of ['off','back','next','fs','sort'])$(k).onchange=e=>{db[k]=e.target.checked;save();ui()};
 $('addCat').onclick=()=>{const n=$('newCat').value.trim();if(!n)return;db.myCats['m'+Date.now()]=n;$('newCat').value='';save();ui();renderPanel()};
 $('fsBtn').onclick=()=>{
