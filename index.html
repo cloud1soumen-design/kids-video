@@ -79,7 +79,7 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
 <div id="done" class="sheet"><h2 id="msg"></h2><p>এবার খেলার সময়!</p><br><button id="doneParent">অভিভাবক</button></div>
 
 <div id="warn"></div>
-<div id="ask" class="sheet"><div class="jump" style="font-size:5rem;margin:40px">🤔</div><h2 id="qText"></h2></div>
+<div id="ask" class="sheet"><div class="jump" style="font-size:5rem;margin:40px">🤔</div><h2 id="qText"></h2><p id="aText" style="font-size:1.4rem;padding:10px"></p></div>
 <div id="brk" class="sheet"><h2>👀 চোখকে একটু বিশ্রাম দাও</h2><div id="emo"></div><h2 id="task"></h2><h2 id="count"></h2></div>
 
 <div id="panel" class="sheet">
@@ -110,6 +110,7 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
   <label>প্রতি লাইনে: category | প্রশ্ন<textarea id="qs" rows="5"></textarea></label></p>
   <label>প্রতিটা ভিডিও দিনে কতবার (0 = যতবার খুশি)<input id="maxDay" type="number" min="0" max="20"></label>
   <input id="newCat" placeholder="নতুন category-র নাম"><button id="addCat">Category যোগ করুন</button>
+  <button id="voiceTest">🔊 ভয়েস পরীক্ষা</button>
   <button id="syncBtn">এখনই Sync</button>
   <button id="pinBtn">PIN বদলান</button>
   <button id="backup">Backup নিন</button>
@@ -122,7 +123,7 @@ select{font:inherit;padding:8px;border-radius:10px;border:0}
 <script>
 const $=id=>document.getElementById(id);
 const KEY='kidtube1';
-let db={videos:[],pin:'',limit:30,brk:15,from:'',to:'',saver:true,server:'',key:'',off:false,back:true,next:true,fs:true,sort:false,cats:{},myCats:{},top:'',topAt:0,at:0,pl:{},hold:0,brkLen:1,resume:true,tries:{},cardsOn:true,cards:'',cardNo:0,warnMin:2,qOn:true,qSec:15,qs:'',maxDay:0,days:{},stats:{}};
+let db={videos:[],pin:'',limit:30,brk:15,from:'',to:'',saver:true,server:'',key:'',off:false,back:true,next:true,fs:true,sort:false,cats:{},myCats:{},top:'',topAt:0,at:0,pl:{},hold:0,brkLen:1,resume:true,tries:{},cardsOn:true,cards:'',cardNo:0,warnMin:2,qOn:true,qSec:15,qs:'',maxDay:0,talk:false,days:{},stats:{}};
 try{Object.assign(db,JSON.parse(localStorage.getItem(KEY)))}catch{}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{alert('সেভ করা যায়নি')}};
 const day=()=>new Date().toLocaleDateString('en-CA');
@@ -135,7 +136,7 @@ const CATS={rhyme:'🎵 ছড়া',abc:'🔤 ABC',story:'📖 গল্প',o
 const catOf=v=>CATS[v.cat]?v.cat:'other';
 const inFilter=v=>filter==='all'||catOf(v)===filter;
 let empty=false;
-const left=v=>{const t=db.stats[v.id],m=v.max||db.maxDay;return !m||t?.d!==day()||t.n<m};
+const left=v=>{if(v.off||(v.st&&clock()<v.st))return false;const t=db.stats[v.id],m=v.max||db.maxDay;return !m||t?.d!==day()||t.n<m};
 const isNew=v=>!!v.added&&Date.now()-v.added<3*864e5&&!db.stats[v.id]?.plays;
 function step(d){
   const all=order(),n=all.length;
@@ -263,7 +264,10 @@ function showCard(){
 }
 function speak(text){
   if(!window.speechSynthesis)return;
-  const u=new SpeechSynthesisUtterance(text);u.lang='bn-IN';
+  const u=new SpeechSynthesisUtterance(text);u.lang='bn-IN';u.rate=.9;
+  const bn=speechSynthesis.getVoices().filter(v=>/^bn/i.test(v.lang));
+  const voice=bn.find(v=>/google/i.test(v.name))||bn.find(v=>/IN/.test(v.lang))||bn[0];
+  if(voice){u.voice=voice;u.lang=voice.lang}
   speechSynthesis.cancel();speechSynthesis.speak(u);
 }
 const DEF_QS='ছড়া | গানটা একটু গেয়ে শোনাও তো\nABC | কোন অক্ষর দেখলে? বলো তো\nগল্প | গল্পে কে কে ছিল?\nঅন্যান্য | কী কী রং দেখলে?\nসব | ভিডিওতে কী দেখলে?';
@@ -274,15 +278,19 @@ function questionFor(v){
   if(!m.length)m=rows.filter(x=>x[0]==='সব');
   return m[Math.floor(Math.random()*m.length)]?.[1];
 }
+const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+let askT,asked='';
+function finish(){
+  $('ask').classList.remove('show');
+  if(!over()&&!document.hidden)step(1);else wake(false);
+}
 function ended(){
   if($('ask').classList.contains('show'))return;
   const v=db.videos[cur],q=db.qOn&&v&&!over()&&questionFor(v);
   if(!q)return step(1);
-  $('qText').textContent=q;$('ask').classList.add('show');speak(q);wake(true);
-  setTimeout(()=>{
-    $('ask').classList.remove('show');
-    if(!over()&&!document.hidden)step(1);else wake(false);
-  },db.qSec*1000);
+  $('qText').textContent=q;$('aText').textContent='';asked=q;
+  $('ask').classList.add('show');speak(q);wake(true);
+  askT=setTimeout(finish,db.qSec*1000);
 }
 let warned=false;
 function warnEnd(){
@@ -326,15 +334,15 @@ async function addLines(lines,cat,remote){
   for(const line of lines){
     const p=line.trim().split(/\s+/);
     if(!p[0]||p[0].startsWith('#'))continue;
-    const q=line.split('|')[1]?.trim()||'',max=+line.split('|')[2]||0,c=CATS[p[0]]?p.shift():cat,url=p[0]||'',pl=getList(url);
+    const q=line.split('|')[1]?.trim()||'',max=+line.split('|')[2]||0,st=line.split('|')[3]?.trim()||'',off=line.split('|')[4]?.trim()==='1',c=CATS[p[0]]?p.shift():cat,url=p[0]||'',pl=getList(url);
     const ids=pl?db.pl[pl]||(player.getPlayerState()===1?[]:await listIds(pl)):[getId(url)].filter(Boolean);
     if(pl&&ids.length)db.pl[pl]=ids;
     if(!ids.length)bad++;
     for(const id of ids){
       seen.add(id);
       const old=db.videos.find(v=>v.id===id);
-      if(old){if(remote){old.cat=c;old.q=q;old.max=max}}
-      else db.videos.push({id,cat:c,q,max,added:Date.now(),remote,title:'ভিডিও '+(db.videos.length+1)});
+      if(old){if(remote){old.cat=c;old.q=q;old.max=max;old.st=st;old.off=off}}
+      else db.videos.push({id,cat:c,q,max,st,off,added:Date.now(),remote,title:'ভিডিও '+(db.videos.length+1)});
     }
   }
   busy=false;return{seen,bad};
@@ -347,7 +355,7 @@ function order(){
 function gate(){
   if(empty)empty=db.videos.every(v=>!left(v));
   const o=!!over();$('done').classList.toggle('show',o||empty);
-  $('msg').textContent=db.off?'এখন ভিডিও বন্ধ আছে':o?'আজকের মতো দেখা শেষ 🌙':'আজকের ভিডিওগুলো দেখা হয়ে গেছে 🌙';
+  $('msg').textContent=db.off?'এখন ভিডিও বন্ধ আছে':o?'আজকের মতো দেখা শেষ 🌙':'এখন দেখার মতো ভিডিও নেই 🌙';
   if(o&&ready&&player.getPlayerState()===1)player.pauseVideo();
 }
 function ui(){
@@ -360,7 +368,7 @@ function apply(x){
   const jump=!!x.topAt&&x.topAt!==db.topAt;
   Object.assign(db,{at:x.at,limit:Math.min(180,Math.max(5,+x.limit||30)),brk:Math.min(60,Math.max(0,+x.brk||0)),
     from:x.from||'',to:x.to||'',off:!!x.off,back:x.back!==false,next:x.next!==false,fs:x.fs!==false,sort:!!x.sort,
-    cats:x.cats||{},hold:Math.min(15,Math.max(0,+x.hold||0)),brkLen:Math.min(10,Math.max(1,+x.brkLen||1)),resume:x.resume!==false,cardsOn:x.cardsOn!==false,cards:x.cards||'',warnMin:Math.min(10,Math.max(0,+x.warnMin||0)),qOn:x.qOn!==false,qSec:Math.min(60,Math.max(5,+x.qSec||15)),qs:x.qs||'',maxDay:Math.max(0,+x.maxDay||0),top:x.top||'',topAt:x.topAt||0});
+    cats:x.cats||{},hold:Math.min(15,Math.max(0,+x.hold||0)),brkLen:Math.min(10,Math.max(1,+x.brkLen||1)),resume:x.resume!==false,cardsOn:x.cardsOn!==false,cards:x.cards||'',warnMin:Math.min(10,Math.max(0,+x.warnMin||0)),qOn:x.qOn!==false,qSec:Math.min(60,Math.max(5,+x.qSec||15)),qs:x.qs||'',maxDay:Math.max(0,+x.maxDay||0),talk:!!x.talk,top:x.top||'',topAt:x.topAt||0});
   save();return jump;
 }
 async function sync(manual){
@@ -376,6 +384,8 @@ async function sync(manual){
     if(!bad)db.videos=db.videos.filter(v=>!v.remote||seen.has(v.id));
     cur=db.videos.findIndex(v=>v.id===curId);
     if(curId&&(cur<0||player.getVideoData().video_id!==curId)){cur=-1;player.stopVideo()}
+    const now=db.videos[cur];
+    if(now&&(now.off||(now.st&&clock()<now.st))){cur=-1;player.stopVideo()}
     const i=db.videos.findIndex(v=>v.id===db.top);
     if(jump&&i>=0){
       if(db.stats[db.top])db.stats[db.top].n=0;
@@ -449,6 +459,8 @@ $('add').onclick=async()=>{
   if(bad)alert(bad+'টি লিঙ্ক নেওয়া যায়নি');
 };
 $('syncBtn').onclick=()=>sync(true);
+window.speechSynthesis?.getVoices();
+$('voiceTest').onclick=()=>speak('সোনা, তিনবার লাফাও তো!');
 $('saver').onchange=e=>{db.saver=e.target.checked;save();fit()};
 $('server').onchange=e=>{db.server=e.target.value.trim().replace(/\/+$/,'');save()};
 $('key').onchange=e=>{db.key=e.target.value.trim();save()};
@@ -484,6 +496,7 @@ $('restore').onchange=async e=>{
   e.target.value='';
 };
 $('cover').onclick=$('play').onclick=toggle;
+setInterval(renderGrid,60000);
 $('prev').onclick=()=>manual(()=>step(-1));
 $('nextV').onclick=()=>manual(()=>step(1));
 $('hold').onchange=e=>{db.hold=Math.min(15,Math.max(0,+e.target.value||0));save()};
